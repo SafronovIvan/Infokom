@@ -1,1 +1,61 @@
-
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Демо-сервис мониторинга</title>
+    <link rel="stylesheet" href="/design.css">
+</head>
+<body>
+    <div class="container">
+        <h1>🚀 Мониторинг‑демо</h1>
+        <div class="subtitle">Триггеры для генерации событий</div>
+        <div class="button-group">
+            <button class="btn btn-error" id="btnError">
+                <span class="icon">❌</span> Создать ошибку
+            </button>
+            <button class="btn btn-delay" id="btnDelay">
+                <span class="icon">⏳</span> Создать задержку
+            </button>
+            <button class="btn btn-load" id="btnLoad">
+                <span class="icon">📈</span> Нагрузка (50 запросов)
+            </button>
+        </div>
+        <div class="status" id="status">Нажмите кнопку, чтобы начать</div>
+        <div class="footer">
+            <a href="/metrics" target="_blank">📊 Метрики Prometheus</a> &bull;
+            <a href="http://localhost:16686" target="_blank">🔍 Jaeger UI</a>
+        </div>
+    </div>
+    <script>
+        const statusEl = document.getElementById('status');
+        function setStatus(text, type = 'info') {
+            statusEl.textContent = text;
+            statusEl.className = 'status ' + type;
+        }
+        async function callEndpoint(url, buttonId) {
+            const btn = document.getElementById(buttonId);
+            btn.disabled = true;
+            btn.style.opacity = '0.6';
+            setStatus('⏳ Выполняется запрос...', 'info');
+            try {
+                const resp = await fetch(url, { method: 'POST' });
+                const data = await resp.json().catch(() => ({ status: resp.status }));
+                if (resp.ok) {
+                    setStatus(`✅ Успех: ${JSON.stringify(data)}`, 'success');
+                } else {
+                    setStatus(`❌ Ошибка ${resp.status}: ${JSON.stringify(data)}`, 'error');
+                }
+            } catch (err) {
+                setStatus(`❌ Сетевая ошибка: ${err.message}`, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.style.opacity = '1';
+            }
+        }
+        document.getElementById('btnError').addEventListener('click', () => callEndpoint('/error', 'btnError'));
+        document.getElementById('btnDelay').addEventListener('click', () => callEndpoint('/delay', 'btnDelay'));
+        document.getElementById('btnLoad').addEventListener('click', () => callEndpoint('/load', 'btnLoad'));
+    </script>
+</body>
+</html>
