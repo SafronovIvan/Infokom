@@ -16,25 +16,27 @@ from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 # Настройка OpenTelemetry
 resource = Resource(attributes={SERVICE_NAME: "demo-service"})
 provider = TracerProvider(resource=resource)
 
-# Настройка экспорта в Jaeger
-jaeger_exporter = JaegerExporter(
-    agent_host_name="localhost",  # для локального запуска
-    agent_port=6831,
-)
-provider.add_span_processor(BatchSpanProcessor(jaeger_exporter))
-trace.set_tracer_provider(provider)
+# Экспорт в Jaeger (если запущен)
+try:
+    jaeger_exporter = JaegerExporter(
+        agent_host_name="localhost",  # или "jaeger" в Docker
+        agent_port=6831,
+    )
+    provider.add_span_processor(BatchSpanProcessor(jaeger_exporter))
+    print("✅ Jaeger exporter configured")
+except Exception as e:
+    print(f"⚠️ Jaeger не доступен: {e}")
 
+trace.set_tracer_provider(provider)
 tracer = trace.get_tracer(__name__)
 
-# ---------- Простой JSON-логгер с trace_id ----------
+# ---------- Логгер с trace_id ----------
 def log(level, message, **kwargs):
-    # Получаем текущий span и trace_id
     current_span = trace.get_current_span()
     trace_id = None
     if current_span:
@@ -61,20 +63,21 @@ HISTOGRAM = Histogram(
     buckets=(0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
 )
 
-# ---------- FastAPI приложение ----------
+# ---------- FastAPI ----------
 app = FastAPI()
 
-# ---------- Middleware для логирования и метрик ----------
+# Инструментируем FastAPI
+FastAPIInstrumentor.instrument_app(app)
+
+# ---------- Middleware ----------
 @app.middleware("http")
 async def log_and_metrics(request: Request, call_next):
     start_time = time.perf_counter()
     endpoint = request.url.path
 
-    # Создаём span для запроса
     with tracer.start_as_current_span(f"HTTP {request.method} {endpoint}") as span:
         span.set_attribute("http.method", request.method)
         span.set_attribute("http.url", str(request.url))
-        span.set_attribute("http.route", endpoint)
         
         log("info", "Request started", method=request.method, path=endpoint)
 
@@ -84,7 +87,6 @@ async def log_and_metrics(request: Request, call_next):
         except Exception as e:
             log("error", "Request exception", error=str(e))
             span.set_attribute("error", True)
-            span.set_attribute("error.message", str(e))
             raise
 
         duration = time.perf_counter() - start_time
@@ -104,9 +106,6 @@ async def log_and_metrics(request: Request, call_next):
 
         return response
 
-# ---------- Инструментируем FastAPI ----------
-FastAPIInstrumentor.instrument_app(app)
-
 # ---------- Пути к файлам ----------
 BASE_DIR = Path(__file__).parent
 HTML_FILE = BASE_DIR / "web.html"
@@ -115,18 +114,12 @@ CSS_FILE = BASE_DIR / "design.css"
 # ---------- Эндпоинты ----------
 @app.get("/", response_class=HTMLResponse)
 async def root():
-    with tracer.start_as_current_span("root_endpoint") as span:
-        span.set_attribute("http.route", "/")
-        try:
-            html_content = HTML_FILE.read_text(encoding="utf-8")
-            log("info", "Root page served")
-            return HTMLResponse(html_content)
-        except FileNotFoundError:
-            log("error", "HTML file not found", file=str(HTML_FILE))
-            return HTMLResponse(f"<h1>Файл web.html не найден!</h1><p>Путь: {HTML_FILE}</p>", status_code=404)
-        except Exception as e:
-            log("error", "Error reading HTML file", error=str(e))
-            return HTMLResponse(f"<h1>Ошибка чтения файла</h1><pre>{str(e)}</pre>", status_code=500)
+    try:
+        html_content = HTML_FILE.read_text(encoding="utf-8")
+        return HTMLResponse(html_content)
+    except FileNotFoundError:
+        log("error", "HTML file not found", file=str(HTML_FILE))
+        return HTMLResponse(f"<h1>Файл web.html не найден!</h1>", status_code=404)
 
 @app.get("/design.css", response_class=PlainTextResponse)
 async def css():
