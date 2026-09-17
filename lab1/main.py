@@ -2,6 +2,7 @@ import asyncio
 import random
 import time
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -11,26 +12,29 @@ from prometheus_client import Counter, Histogram, generate_latest, CONTENT_TYPE_
 
 # ---------- OpenTelemetry ----------
 from opentelemetry import trace
-from opentelemetry.exporter.jaeger.thrift import JaegerExporter
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.trace import Status, StatusCode
 
 # Настройка OpenTelemetry
 resource = Resource(attributes={SERVICE_NAME: "demo-service"})
 provider = TracerProvider(resource=resource)
 
-# Экспорт в Jaeger (если запущен)
+# Читаем endpoint из переменной окружения (в compose: http://jaeger:4318)
+otlp_endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://jaeger:4318")
+# OTLP HTTP exporter ждёт полный путь до /v1/traces
+if not otlp_endpoint.endswith("/v1/traces"):
+    otlp_endpoint = otlp_endpoint.rstrip("/") + "/v1/traces"
+
 try:
-    jaeger_exporter = JaegerExporter(
-        agent_host_name="localhost",  # или "jaeger" в Docker
-        agent_port=6831,
-    )
-    provider.add_span_processor(BatchSpanProcessor(jaeger_exporter))
-    print("✅ Jaeger exporter configured")
+    otlp_exporter = OTLPSpanExporter(endpoint=otlp_endpoint)
+    provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
+    print(f"✅ OTLP exporter configured → {otlp_endpoint}")
 except Exception as e:
-    print(f"⚠️ Jaeger не доступен: {e}")
+    print(f"⚠️ OTLP exporter не настроен: {e}")
 
 trace.set_tracer_provider(provider)
 tracer = trace.get_tracer(__name__)
@@ -43,7 +47,7 @@ def log(level, message, **kwargs):
         span_context = current_span.get_span_context()
         if span_context and span_context.is_valid:
             trace_id = f"{span_context.trace_id:032x}"
-    
+
     log_entry = {
         "level": level,
         "message": message,
@@ -78,7 +82,7 @@ async def log_and_metrics(request: Request, call_next):
     with tracer.start_as_current_span(f"HTTP {request.method} {endpoint}") as span:
         span.set_attribute("http.method", request.method)
         span.set_attribute("http.url", str(request.url))
-        
+
         log("info", "Request started", method=request.method, path=endpoint)
 
         try:
@@ -87,11 +91,12 @@ async def log_and_metrics(request: Request, call_next):
         except Exception as e:
             log("error", "Request exception", error=str(e))
             span.set_attribute("error", True)
+            span.set_status(Status(StatusCode.ERROR, str(e)))
             raise
 
         duration = time.perf_counter() - start_time
         span.set_attribute("http.duration_ms", duration * 1000)
-        
+
         log("info", "Request finished",
             method=request.method,
             path=endpoint,
@@ -137,6 +142,8 @@ async def metrics():
 async def create_error():
     with tracer.start_as_current_span("error_endpoint") as span:
         span.set_attribute("http.route", "/error")
+        span.set_status(Status(StatusCode.ERROR, "Manual error triggered"))
+        span.record_exception(RuntimeError("Manual error triggered"))
         log("error", "Manual error triggered", endpoint="/error")
         return PlainTextResponse("Internal Server Error", status_code=500)
 
@@ -145,9 +152,16 @@ async def create_delay():
     with tracer.start_as_current_span("delay_endpoint") as span:
         span.set_attribute("http.route", "/delay")
         delay = random.uniform(1.0, 3.0)
-        await asyncio.sleep(delay)
-        log("info", f"Delayed response after {delay:.2f}s", endpoint="/delay")
         span.set_attribute("delay_seconds", delay)
+
+        # Вложенный спан — медленная операция, видно в водопаде Jaeger
+        with tracer.start_as_current_span("slow-dependency") as slow_span:
+            slow_span.set_attribute("dependency.name", "fake-slow-service")
+            slow_span.set_attribute("dependency.delay_seconds", delay)
+            await asyncio.sleep(delay)
+            slow_span.set_attribute("dependency.status", "completed")
+
+        log("info", f"Delayed response after {delay:.2f}s", endpoint="/delay")
         return {"status": "ok", "delay_seconds": round(delay, 2)}
 
 @app.post("/load")
@@ -155,7 +169,7 @@ async def generate_load():
     with tracer.start_as_current_span("load_endpoint") as span:
         span.set_attribute("http.route", "/load")
         import httpx
-        
+
         async def fire_request():
             async with httpx.AsyncClient() as client:
                 resp = await client.post("http://localhost:8000/delay", timeout=10.0)
@@ -182,7 +196,7 @@ async def generate_load():
         span.set_attribute("load.total", len(results))
         span.set_attribute("load.ok", ok)
         span.set_attribute("load.errors", errors)
-        
+
         return {
             "total": len(results),
             "ok": ok,
