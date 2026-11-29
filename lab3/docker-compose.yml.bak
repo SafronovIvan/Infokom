@@ -1,0 +1,81 @@
+services:
+  primary:
+    image: postgres:16
+    container_name: pg-primary
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_USER: postgres
+      POSTGRES_DB: appdb
+    command: >
+      postgres
+      -c config_file=/etc/postgresql/postgresql.conf
+      -c hba_file=/etc/postgresql/pg_hba.conf
+    volumes:
+      - pgdata-primary:/var/lib/postgresql/data
+      - ./postgres/primary/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./postgres/primary/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./postgres/primary/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "${PRIMARY_PORT}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d appdb"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    networks:
+      - pgnet
+
+  replica:
+    image: postgres:16
+    container_name: pg-replica
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_USER: postgres
+      PGPASSWORD: ${REPLICATION_PASSWORD}
+    entrypoint: >
+      bash -c "
+      if [ ! -s /var/lib/postgresql/data/PG_VERSION ]; then
+        echo '>>> waiting for primary...';
+        until pg_isready -h primary -p 5432 -U postgres; do sleep 1; done;
+        echo '>>> pg_basebackup...';
+        pg_basebackup -h primary -p 5432 -U replicator -D /var/lib/postgresql/data -Fp -Xs -R -P;
+      fi;
+      exec docker-entrypoint.sh postgres
+        -c config_file=/etc/postgresql/postgresql.conf
+        -c hba_file=/etc/postgresql/pg_hba.conf
+      "
+    volumes:
+      - pgdata-replica:/var/lib/postgresql/data
+      - ./postgres/primary/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./postgres/primary/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    depends_on:
+      primary:
+        condition: service_healthy
+    ports:
+      - "${REPLICA_PORT}:5432"
+    networks:
+      - pgnet
+
+  app:
+    build: ./app
+    container_name: pg-app
+    environment:
+      PRIMARY_DSN: postgresql://postgres:${POSTGRES_PASSWORD}@primary:5432/appdb
+      REPLICA_DSN: postgresql://postgres:${POSTGRES_PASSWORD}@replica:5432/appdb
+    ports:
+      - "5001:5000"
+    depends_on:
+      primary:
+        condition: service_healthy
+      replica:
+        condition: service_started
+    networks:
+      - pgnet
+
+volumes:
+  pgdata-primary:
+  pgdata-replica:
+
+networks:
+  pgnet:
+    driver: bridge
