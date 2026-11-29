@@ -1,0 +1,18 @@
+# env
+.env
+
+# volumes (если когда-нибудь будут локальные)
+pgdata/
+pgdata-primary/
+pgdata-replica/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+
+# screenshots tmp
+screenshots/*.tmp
+
+# macOS
+.DS_Store

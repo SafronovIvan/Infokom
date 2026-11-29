@@ -1,0 +1,6 @@
+source venv/bin/activate
+python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+# Найти процесс
+sudo lsof -i :8000
+kill -9 12345

@@ -1,0 +1,44 @@
+groups:
+  - name: demo-service-alerts
+    interval: 15s
+    rules:
+      # 1. Доля ошибок > 5% в течение 1 минуты
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_errors_total[1m]))
+            /
+          clamp_min(sum(rate(http_requests_total[1m])), 0.0001)
+          > 0.05
+        for: 30s
+        labels:
+          severity: critical
+          service: demo-service
+        annotations:
+          summary: "Высокая доля ошибок ({{ $value | humanizePercentage }})"
+          description: "Доля 5xx превышает 5% в течение 30 секунд. Проверь /error и логи сервиса."
+
+      # 2. Всплеск RPS > 10 req/s в течение 30 секунд
+      - alert: RequestRateSpike
+        expr: sum(rate(http_requests_total[30s])) > 10
+        for: 20s
+        labels:
+          severity: warning
+          service: demo-service
+        annotations:
+          summary: "Всплеск запросов: {{ $value | printf \"%.1f\" }} req/s"
+          description: "RPS превышает 10 в течение 20 секунд. Возможна нагрузочная атака или кнопка «Нагрузка»."
+
+      # 3. p95 latency > 1 секунды в течение 1 минуты
+      - alert: HighP95Latency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket[1m]))
+          ) > 1
+        for: 30s
+        labels:
+          severity: warning
+          service: demo-service
+        annotations:
+          summary: "p95 latency {{ $value | printf \"%.2f\" }}s (> 1s)"
+          description: "95-й перцентиль времени ответа превышает 1 секунду. Сработала кнопка «Задержка» или деградация зависимости."
