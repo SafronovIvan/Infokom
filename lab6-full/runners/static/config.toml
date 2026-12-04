@@ -1,0 +1,14 @@
+concurrent = 4
+check_interval = 3
+
+[[runners]]
+  name = "static-docker"
+  url = "https://gitlab.local"
+  token = "glrt-YOUR_RUNNER_TOKEN"
+  executor = "docker"
+  [runners.docker]
+    image = "docker:24"
+    pull_policy = ["if-not-present"]
+    privileged = true
+    network_mode = "lab6-full_lab6-net"
+    volumes = ["/cache", "/var/run/docker.sock:/var/run/docker.sock"]

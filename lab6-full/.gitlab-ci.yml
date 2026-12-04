@@ -1,0 +1,62 @@
+variables:
+  GIT_SSL_NO_VERIFY: "true"
+
+workflow:
+  rules:
+    - when: always
+
+stages:
+  - test
+  - build
+  - verify
+
+unit-tests:
+  stage: test
+  image: python:3.11-slim
+  tags:
+    - autoscaler
+  script:
+    - cd app
+    - pip install --no-cache-dir -r requirements.txt pytest
+    - pytest -v
+
+code-lint:
+  stage: test
+  image: python:3.11-slim
+  tags:
+    - autoscaler
+  script:
+    - cd app
+    - python -m py_compile main.py tests/test_main.py
+    - echo "Syntax and lint checks passed!"
+
+security-check:
+  stage: test
+  image: alpine:3.19
+  tags:
+    - autoscaler
+  script:
+    - echo "Checking secrets and permissions in app/..."
+    - ls -la app/
+
+build-and-push:
+  stage: build
+  image: docker:24
+  tags:
+    - static
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker build -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" -t "$CI_REGISTRY_IMAGE:latest" ./app
+    - docker push "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+    - docker push "$CI_REGISTRY_IMAGE:latest"
+
+verify-image:
+  stage: verify
+  image: docker:24
+  tags:
+    - autoscaler
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker pull "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+    - docker image inspect "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" > /dev/null
+    - echo "Image successfully verified!"

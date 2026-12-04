@@ -1,0 +1,165 @@
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    networks: [lab6-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    networks: [lab6-net]
+
+  gitlab:
+    image: gitlab/gitlab-ce:16.11.0-ce.0
+    platform: linux/amd64
+    hostname: ${GITLAB_DOMAIN}
+    restart: unless-stopped
+    environment:
+      GITLAB_OMNIBUS_CONFIG_FILE: /etc/gitlab/gitlab.rb
+      GITLAB_OIDC_CLIENT_SECRET: ${GITLAB_OIDC_CLIENT_SECRET}
+      GITLAB_ROOT_PASSWORD: ${GITLAB_ROOT_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - gitlab-config:/etc/gitlab
+      - gitlab-logs:/var/log/gitlab
+      - gitlab-data:/var/opt/gitlab
+      - ./gitlab/config/gitlab.rb:/etc/gitlab/gitlab.rb:ro
+      - ./gitlab/trusted-certs:/etc/gitlab/trusted-certs
+    shm_size: '512m'
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis:    {condition: service_started}
+    networks: [lab6-net]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:24.0
+    command: ["start", "--import-realm", "--hostname-strict=false", "--proxy-headers=xforwarded"]
+    restart: unless-stopped
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: postgres
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_HOSTNAME: ${KEYCLOAK_DOMAIN} 
+      KC_HTTP_ENABLED: "true"
+    volumes:
+      - ./keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [lab6-net]
+
+  grafana:
+    image: grafana/grafana:10.4.0
+    restart: unless-stopped
+    environment:
+      GF_SERVER_ROOT_URL: https://${GRAFANA_DOMAIN}
+      GF_SERVER_DOMAIN: ${GRAFANA_DOMAIN}
+      GF_AUTH_GENERIC_OAUTH_ENABLED: "true"
+      GF_AUTH_GENERIC_OAUTH_NAME: Keycloak
+      GF_AUTH_GENERIC_OAUTH_CLIENT_ID: ${GRAFANA_OIDC_CLIENT_ID}
+      GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: ${GRAFANA_OIDC_CLIENT_SECRET}
+      GF_AUTH_GENERIC_OAUTH_SCOPES: "openid profile email"
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL: https://${KEYCLOAK_DOMAIN}/realms/lab6/protocol/openid-connect/auth
+      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: https://${KEYCLOAK_DOMAIN}/realms/lab6/protocol/openid-connect/token
+      GF_AUTH_GENERIC_OAUTH_API_URL: https://${KEYCLOAK_DOMAIN}/realms/lab6/protocol/openid-connect/userinfo
+      GF_AUTH_GENERIC_OAUTH_TLS_SKIP_VERIFY_INSECURE: "true"
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: "contains(roles[*], 'admin') && 'Admin' || 'Viewer'"
+    volumes:
+      - grafanadata:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on: [prometheus]
+    networks: [lab6-net]
+
+  prometheus:
+    image: prom/prometheus:v2.52.0
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - promdata:/prometheus
+    networks: [lab6-net]
+
+  nginx:
+    image: nginx:1.25
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "5050:5050"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+      - ./nginx/.htpasswd:/etc/nginx/.htpasswd:ro
+    depends_on: [gitlab, keycloak, grafana]
+    networks:
+      lab6-net:
+        aliases:
+          - keycloak.local
+          - gitlab.local
+          - grafana.local
+
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.1
+    restart: unless-stopped
+    command: ["-nginx.scrape-uri=http://nginx:8080/stub_status"]
+    networks: [lab6-net]
+
+  runner-static:
+    image: gitlab/gitlab-runner:alpine-v16.11.0
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        cp /certs/*.crt /usr/local/share/ca-certificates/ 2>/dev/null || true
+        update-ca-certificates
+        exec gitlab-runner run --user=gitlab-runner --working-directory=/home/gitlab-runner
+    volumes:
+      - ./runners/static:/etc/gitlab-runner
+      - ./nginx/certs:/certs:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on: [nginx]
+    networks: [lab6-net]
+
+  runner-autoscaler:
+    image: gitlab/gitlab-runner:alpine-v16.11.0
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        cp /certs/*.crt /usr/local/share/ca-certificates/ 2>/dev/null || true
+        update-ca-certificates
+        exec gitlab-runner run --user=gitlab-runner --working-directory=/home/gitlab-runner
+    volumes:
+      - ./runners/autoscaler:/etc/gitlab-runner
+      - ./nginx/certs:/certs:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on: [nginx]
+    networks: [lab6-net]
+
+volumes:
+  pgdata:
+  gitlab-config:
+  gitlab-logs:
+  gitlab-data:
+  grafanadata:
+  promdata:
+
+networks:
+  lab6-net:
+    driver: bridge

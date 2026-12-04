@@ -1,0 +1,64 @@
+{
+  "realm": "lab6",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "roles": {
+    "realm": [
+      { "name": "admin",  "description": "Administrator" },
+      { "name": "viewer", "description": "Read-only user" }
+    ]
+  },
+  "users": [
+    {
+      "username": "testuser",
+      "enabled": true,
+      "email": "testuser@lab6.local",
+      "firstName": "Test",
+      "lastName": "User",
+      "emailVerified": true,
+      "credentials": [
+        { "type": "password", "value": "testuser", "temporary": false }
+      ],
+      "realmRoles": ["viewer"]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "gitlab",
+      "name": "GitLab",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "changeme_gitlab_oidc_secret",
+      "redirectUris": [
+        "https://gitlab.local/users/auth/openid_connect/callback"
+      ],
+      "webOrigins": ["https://gitlab.local"],
+      "attributes": { "pkce.code.challenge.method": "S256" }
+    },
+    {
+      "clientId": "grafana",
+      "name": "Grafana",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "changeme_grafana_oidc_secret",
+      "redirectUris": [
+        "https://grafana.local/login/generic_oauth"
+      ],
+      "webOrigins": ["https://grafana.local"]
+    }
+  ]
+}

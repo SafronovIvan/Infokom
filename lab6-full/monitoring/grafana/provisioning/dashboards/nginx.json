@@ -1,0 +1,54 @@
+{
+  "title": "Nginx Edge Proxy Monitoring",
+  "uid": "lab6-nginx",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Nginx Status",
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "nginx_up", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "1": { "text": "UP", "color": "green" }, "0": { "text": "DOWN", "color": "red" } } }
+          ]
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Total HTTP Requests",
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "nginx_http_requests_total", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Requests Per Second (RPS)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "rate(nginx_http_requests_total[1m])", "legendFormat": "RPS", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Active & Waiting Connections",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "nginx_connections_active", "legendFormat": "Active", "refId": "A" },
+        { "expr": "nginx_connections_reading", "legendFormat": "Reading", "refId": "B" },
+        { "expr": "nginx_connections_writing", "legendFormat": "Writing", "refId": "C" },
+        { "expr": "nginx_connections_waiting", "legendFormat": "Waiting", "refId": "D" }
+      ]
+    }
+  ]
+}
